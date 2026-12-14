@@ -251,3 +251,41 @@ def test_unknown_or_ambiguous_venue_gets_no_adjustment():
     for name in ["Acharya Stadium", "MRC Cricket Oval", "Basin Reserve", "Some Brand New Stadium", "", None]:
         assert P.venue_lookup(name) == 0.0, name
     assert P.venue_match("Stadium")[0] is None        # only generic words: never guess
+
+
+# ---------------------------------------------------------------- team strength (Elo)
+def test_team_names_share_one_rating_across_renames():
+    from app.teams import canon
+    assert canon("Royal Challengers Bangalore") == canon("Royal Challengers Bengaluru")
+    assert canon("Delhi Daredevils") == canon("Delhi Capitals")
+    assert canon("  Mumbai   Indians ") == "mumbai indians"
+    assert canon("Chennai Super Kings") != canon("Gujarat Titans")      # never merge different teams
+    assert canon(None) is None and canon("") is None
+
+
+def test_elo_is_computed_before_the_match_so_the_result_cannot_leak():
+    import pandas as pd
+    from app.train import add_elo
+    base = {"match_id": [1, 2, 3], "date": ["2020-01-01", "2020-02-01", "2020-03-01"], "year": [2020] * 3,
+            "team1": ["A", "A", "A"], "team2": ["B", "B", "B"]}
+    a = add_elo(pd.DataFrame({**base, "winner": ["A", "A", "A"]}))[0]
+    b = add_elo(pd.DataFrame({**base, "winner": ["B", "B", "B"]}))[0]
+    assert a.elo_t1.iloc[0] == b.elo_t1.iloc[0] == 1500.0                # same before the first match, whoever wins it
+    assert a.elo_t1.iloc[1] > 1500 > b.elo_t1.iloc[1]                    # the first result moves the second match's rating
+    assert a.elo_t1.iloc[2] > a.elo_t1.iloc[1]
+
+
+def test_stronger_batting_side_has_the_better_chance_from_the_same_state():
+    P = _predictor()
+    ctx = {**P.context("ilt20", None, 2026), "elo_team1": 1600.0, "elo_team2": 1400.0}
+    strong = P.predict(1, 60, 1, 48, None, ctx, bat_is_team1=True).p_bat
+    weak = P.predict(1, 60, 1, 48, None, ctx, bat_is_team1=False).p_bat
+    assert strong > weak
+    assert P.predict(2, 100, 3, 60, 170, ctx, bat_is_team1=True).p_bat > P.predict(2, 100, 3, 60, 170, ctx, bat_is_team1=False).p_bat
+
+
+def test_unknown_team_counts_as_average_and_is_flagged():
+    P = _predictor()
+    ctx = P.context("ilt20", None, 2026, "Some Brand New Side", "Another Unknown XI")
+    assert ctx["elo_team1"] == ctx["elo_team2"] == 1500.0 and ctx["elo_known"] is False
+    assert P.predict(1, 60, 1, 48, None, ctx, bat_is_team1=True).p_bat == P.predict(1, 60, 1, 48, None, ctx, bat_is_team1=False).p_bat

@@ -40,10 +40,14 @@ Keep `--workers 1`. Check `/api/health`: `seconds_since_last_ball` should stay u
   T20 Blast; 8,172 usable matches, 2008–2026). Rain-reduced, D/L, tied and no-result matches are excluded.
 * Logistic regression / gradient boosting chosen on 2023, tested once on 2024–26 (`models/metrics.json`, which also
   reports every competition separately).
-* State only: score, wickets, balls, target. Run totals are measured against a **par** for that competition (last two
-  calendar years, shrunk toward the all-T20 average) adjusted for the ground's past scoring. **No players or team strength yet.**
-* 2nd innings: ~84% accurate and calibrated overall on 2024–26 (log loss 0.350). 1st innings is weak (~67%, over-confident
-  at the extremes), so the app caps it at 10–90% and says so on screen.
+* Match state (score, wickets, balls, target) plus **team strength**: an Elo rating per team, computed only from matches
+  played before each game (renamed franchises share one rating; `app/teams.py`). No individual players yet. Run totals are
+  measured against a **par** for that competition (last two calendar years, shrunk toward the all-T20 average)
+  adjusted for the ground's past scoring.
+* 2nd innings: ~84% accurate and calibrated overall on 2024–26 (log loss 0.346). 1st innings: ~69% (log loss 0.574; it was
+  ~67% / 0.592 before team strength) and still over-confident at the extremes, so the app caps it at 10–90% and says so on screen.
+  Team strength helps most in the first six overs (61% -> 65%) and not at all in the last five overs of a chase.
+* Ratings are only comparable between teams of a similar level: weak teams that mostly play each other can look strong.
 * Per-competition fit varies (small leagues like MLC and LPL are clearly worse; see `test_by_competition`).
 * A live match from a competition outside this list (women's, domestic, other leagues) is still predicted, using the
   all-T20 average, and is flagged on screen as less reliable.

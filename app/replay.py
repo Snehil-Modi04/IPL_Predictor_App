@@ -101,7 +101,8 @@ def match_meta(models_dir: str, match_id: str) -> dict:
             "winner": c1 if r.winner == r.team1 else c2, "winner_name": r.winner,
             # the same par/venue adjustment training used for this match
             "ctx": {"par": float(r.par), "venue_adj": float(r.venue_adj), "is_intl": int(r.is_intl),
-                    "impact_era": int(r.impact_era), "comp": r.comp, "known": True},
+                    "impact_era": int(r.impact_era), "comp": r.comp, "known": True,
+                    "elo_team1": float(r.elo_t1), "elo_team2": float(r.elo_t2), "elo_known": True},      # ratings before this match
             "_team1_full": r.team1}
 
 

@@ -16,7 +16,8 @@ from app.model import Predictor
 
 def make_tick(meta: dict, predictor: Predictor, st: dict, seq: int) -> dict:
     """State -> tick with win probability expressed for team1 (and for the batting side)."""
-    pred = predictor.predict(st["innings"], st["score"], st["wickets"], st["balls"], st.get("target"), meta.get("ctx"))
+    pred = predictor.predict(st["innings"], st["score"], st["wickets"], st["balls"], st.get("target"), meta.get("ctx"),
+                             bat_is_team1=st["bat_team"] == meta["team1"])
     p_team1 = pred.p_bat if st["bat_team"] == meta["team1"] else 1.0 - pred.p_bat
     return {
         "seq": seq, "innings": st["innings"], "over": st.get("over"), "ball": st.get("ball_in_over"),

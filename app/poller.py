@@ -107,12 +107,13 @@ class LivePoller:
                 self.errors[key] = 0
                 delay = POLL_SECONDS
                 comp = detect_competition(snap.series_name, snap.match_type)
-                ctx = self.predictor.context(comp, snap.venue, snap.year)
+                ctx = self.predictor.context(comp, snap.venue, snap.year, snap.team1_name, snap.team2_name)
                 meta = {"match_id": int(mid), "team1": snap.team1, "team2": snap.team2,
                         "team1_name": snap.team1_name, "team2_name": snap.team2_name, "venue": snap.venue,
                         "source": "live", "format": snap.format, "day_night": snap.day_night,
                         "series": snap.series_name, "comp": ctx["comp"], "ctx": ctx,
-                        "note": None if ctx["known"] else "competition not in the training data; using the all-T20 average",
+                        "note": (None if ctx["known"] else "competition not in the training data; using the all-T20 average")
+                                or (None if ctx["elo_known"] else "team strength unknown for one or both sides; they are treated as equal"),
                         "toss": f"{snap.toss_winner} chose to {snap.toss_decision}" if snap.toss_winner else None}
                 self.board.ensure(key, meta, persist=True)
                 await self.board.set_status(key, snap.status or snap.state)

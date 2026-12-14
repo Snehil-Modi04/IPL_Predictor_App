@@ -18,9 +18,10 @@ MAX_BALLS = 120
 DEFAULT_PAR = 175.0
 
 FEATURES_INN1 = ["runs_rel", "wickets", "balls_left", "crr_rel", "proj_rel", "resources",
-                 "proj_x_res", "impact_era", "venue_adj", "is_intl"]
+                 "proj_x_res", "impact_era", "venue_adj", "is_intl", "elo_diff", "elo_x_res"]
 FEATURES_INN2 = ["need_rel", "balls_left", "wickets", "rrr_rel", "crr_rel", "rrr_minus_crr_rel",
-                 "resources", "need_per_resource_rel", "target_rel", "impact_era", "venue_adj", "is_intl"]
+                 "resources", "need_per_resource_rel", "target_rel", "impact_era", "venue_adj", "is_intl",
+                 "elo_diff", "elo_x_res"]
 
 
 def build_features(df: pd.DataFrame, innings: int) -> pd.DataFrame:
@@ -44,6 +45,10 @@ def build_features(df: pd.DataFrame, innings: int) -> pd.DataFrame:
     # folded into `par`; kept as its own feature so the model can see how strong the adjustment was)
     out["venue_adj"] = df["venue_adj"].astype(float) if "venue_adj" in df else 0.0
     out["is_intl"] = df["is_intl"].astype(float) if "is_intl" in df else 0.0
+    # team strength: (batting side's Elo - bowling side's Elo) / 400, from matches before this one (0 = unknown / equal).
+    # Strength matters most while many resources are left, hence the interaction.
+    out["elo_diff"] = df["elo_diff"].astype(float) if "elo_diff" in df else 0.0
+    out["elo_x_res"] = out["elo_diff"] * resources
     if innings == 1:
         w = balls / (balls + 30.0)                   # trust the innings' own rate more as it ages
         rate = w * crr_rpb + (1 - w) * par_rpb
@@ -66,9 +71,9 @@ def build_features(df: pd.DataFrame, innings: int) -> pd.DataFrame:
 
 def single_state(innings: int, runs: int, wickets: int, balls: int,
                  target: int | None = None, impact_era: int = 1, par: float = DEFAULT_PAR,
-                 venue_adj: float = 0.0, is_intl: int = 0) -> pd.DataFrame:
+                 venue_adj: float = 0.0, is_intl: int = 0, elo_diff: float = 0.0) -> pd.DataFrame:
     row = {"runs": runs, "wickets": wickets, "balls": balls, "impact_era": impact_era, "par": par,
-           "venue_adj": venue_adj, "is_intl": is_intl}
+           "venue_adj": venue_adj, "is_intl": is_intl, "elo_diff": elo_diff}
     if innings == 2:
         if target is None:
             raise ValueError("innings 2 needs a target")

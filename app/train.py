@@ -34,12 +34,15 @@ from sklearn.preprocessing import StandardScaler
 
 from app.cricsheet import load_cricsheet
 from app.features import FEATURES_INN1, FEATURES_INN2, build_features
+from app.teams import canon
 
 PRIOR_PAR = 150.0      # where a brand-new T20 world starts
 K_GLOBAL = 50          # matches of "prior" weight for the global par
 K_COMP = 20            # matches of weight pulling a competition toward the global par
 K_VENUE = 8            # matches of weight pulling a ground toward its competition's par
 VENUE_CLIP = 0.25
+ELO_K = 10             # rating points moved per match (6-25 all scored the same on the 2023 validation year)
+ELO_REGRESS = 0.3      # each new calendar year, pull every team 30% of the way back to 1500
 FIRST_YEAR = 2008
 
 
@@ -92,16 +95,48 @@ def add_par(m: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     return m, live
 
 
+def add_elo(m: pd.DataFrame, k: float = ELO_K, regress: float = ELO_REGRESS) -> tuple[pd.DataFrame, dict]:
+    """Team strength as an Elo rating, computed strictly from earlier matches: elo_t1 / elo_t2 are the ratings of
+    team1 / team2 *before* the match, so a match's own result never leaks into its own features.
+    Renamed franchises share one rating (app/teams.py). Returns (matches with elo_t1, elo_t2, live tables)."""
+    order = m.sort_values(["date", "match_id"])
+    r: dict[str, float] = {}
+    last_year: dict[str, int] = {}
+    pre: dict = {}
+    for mid, a, b, w, y in zip(order.match_id, order.team1.map(canon), order.team2.map(canon),
+                               order.winner.map(canon), order.year):
+        for x in (a, b):
+            if last_year.get(x, y) < y:                     # first match of a new season: regress toward 1500
+                r[x] = 1500 + (r[x] - 1500) * (1 - regress)
+            last_year[x] = y
+        ra, rb = r.get(a, 1500.0), r.get(b, 1500.0)
+        pre[mid] = (ra, rb)
+        if w in (a, b):
+            ea = 1 / (1 + 10 ** (-(ra - rb) / 400))
+            sa = 1.0 if w == a else 0.0
+            r[a], r[b] = ra + k * (sa - ea), rb - k * (sa - ea)
+    m = m.copy()
+    m["elo_t1"] = m.match_id.map(lambda i: pre[i][0])
+    m["elo_t2"] = m.match_id.map(lambda i: pre[i][1])
+    live = {"elo": {t: round(v, 1) for t, v in sorted(r.items())}, "elo_year": dict(sorted(last_year.items())),
+            "elo_params": {"k": k, "regress": regress}}
+    return m, live
+
+
 def load(data_dir: Path):
     root = data_dir / "cricsheet" if (data_dir / "cricsheet").exists() else data_dir
     m, b, audit = load_cricsheet(root)
     m = m[m.year >= FIRST_YEAR].reset_index(drop=True)
     m, live = add_par(m)
+    m, elo_live = add_elo(m)
+    live.update(elo_live)
     m["is_intl"] = (m.comp == "intl").astype(int)
     m["impact_era"] = ((m.comp == "ipl") & (m.year >= 2023)).astype(int)
-    keep = ["match_id", "comp", "year", "winner", "par", "venue_adj", "is_intl", "impact_era"]
+    keep = ["match_id", "comp", "year", "winner", "par", "venue_adj", "is_intl", "impact_era", "team1", "elo_t1", "elo_t2"]
     d = b.merge(m[keep], on="match_id")
     d["y"] = (d.batting_team == d.winner).astype(int)
+    # rating gap from the batting side's point of view, in units of 400 points
+    d["elo_diff"] = np.where(d.batting_team == d.team1, d.elo_t1 - d.elo_t2, d.elo_t2 - d.elo_t1) / 400.0
     return m, d, live, audit
 
 
@@ -189,7 +224,7 @@ def run(data_dir: Path, out_dir: Path) -> dict:
     (out_dir / "meta.json").write_text(json.dumps(live))
     # per-match context for the replay page: which zip the match is in, and the par it was predicted against
     matches[["match_id", "src", "comp", "date", "year", "venue", "city", "team1", "team2", "winner",
-             "first_innings_runs", "par", "venue_adj", "is_intl", "impact_era"]].round(4).to_csv(out_dir / "matches.csv", index=False)
+             "first_innings_runs", "par", "venue_adj", "is_intl", "impact_era", "elo_t1", "elo_t2"]].round(4).to_csv(out_dir / "matches.csv", index=False)
     joblib.dump(models, out_dir / "winprob.joblib")
     (out_dir / "metrics.json").write_text(json.dumps(report, indent=1))
     return report

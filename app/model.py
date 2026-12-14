@@ -8,6 +8,7 @@ from pathlib import Path
 
 import joblib
 
+from app.teams import canon
 from app.features import MAX_BALLS, single_state
 
 # 1st-innings predictions were over-confident on 2024-26 (see models/metrics.json):
@@ -51,6 +52,9 @@ class Predictor:
         self.global_par = float(meta["global_par"])
         self.comp_par: dict[str, float] = meta["comp_par"]
         self.venue_adj: dict[str, float] = meta["venue_adj"]
+        self.elo: dict[str, float] = meta.get("elo", {})                 # team strength as of the end of the training data
+        self.elo_year: dict[str, int] = meta.get("elo_year", {})
+        self.elo_regress: float = float(meta.get("elo_params", {}).get("regress", 0.0))
         self._by_base = {}
         for k, v in self.venue_adj.items():
             self._by_base.setdefault(k.split(",")[0].strip(), v)
@@ -110,19 +114,35 @@ class Predictor:
     def venue_lookup(self, name: str | None) -> float:
         return self.venue_match(name)[1]
 
-    def context(self, comp: str | None, venue: str | None = None, year: int | None = None) -> dict:
+    def team_elo(self, name: str | None, year: int) -> float | None:
+        """A team's rating going into a match in `year` (None if the team is not in the training data).
+        Applies the same new-season pull toward 1500 that training applies."""
+        k = canon(name)
+        if k is None or k not in self.elo:
+            return None
+        r = self.elo[k]
+        if self.elo_year.get(k, year) < year:
+            r = 1500 + (r - 1500) * (1 - self.elo_regress)
+        return r
+
+    def context(self, comp: str | None, venue: str | None = None, year: int | None = None,
+                team1: str | None = None, team2: str | None = None) -> dict:
         """Everything the features need about *where* the match is played. Unknown competition
         falls back to the all-T20 par and marks predictions 'low'."""
         known = comp in self.comp_par
         vadj = self.venue_lookup(venue)
         par = (self.comp_par[comp] if known else self.global_par) * (1 + vadj)
         year = year or self.as_of_year
+        e1, e2 = self.team_elo(team1, year), self.team_elo(team2, year)
         return {"comp": comp if known else None, "par": round(par, 2), "venue_adj": round(vadj, 4),
                 "is_intl": int(comp == "intl"), "impact_era": int(comp == "ipl" and year >= 2023),
-                "known": known}
+                "known": known,
+                # team strength; an unknown side counts as average, and elo_known says whether both were found
+                "elo_team1": round(e1 if e1 is not None else 1500.0, 1), "elo_team2": round(e2 if e2 is not None else 1500.0, 1),
+                "elo_known": e1 is not None and e2 is not None}
 
     def predict(self, innings: int, runs: int, wickets: int, balls: int,
-                target: int | None = None, ctx: dict | None = None) -> Prediction:
+                target: int | None = None, ctx: dict | None = None, bat_is_team1: bool | None = None) -> Prediction:
         ctx = ctx or self.context(None)
         if innings == 2:
             if target is None:
@@ -135,8 +155,12 @@ class Predictor:
             return Prediction(0.5, "low")
         if innings not in (1, 2):
             raise ValueError("only innings 1 and 2 are modelled")
+        elo_diff = 0.0
+        if bat_is_team1 is not None:
+            gap = (ctx.get("elo_team1", 1500.0) - ctx.get("elo_team2", 1500.0)) / 400.0
+            elo_diff = gap if bat_is_team1 else -gap
         X = single_state(innings, runs, wickets, min(balls, MAX_BALLS), target, ctx["impact_era"], ctx["par"],
-                         ctx["venue_adj"], ctx["is_intl"])
+                         ctx["venue_adj"], ctx["is_intl"], elo_diff)
         p = float(self.models[innings]["model"].predict_proba(X)[0, 1])
         if innings == 1:
             return Prediction(min(max(p, INN1_CAP[0]), INN1_CAP[1]), "low")
