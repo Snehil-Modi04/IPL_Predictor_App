@@ -3,6 +3,14 @@
 const $ = (id) => document.getElementById(id);
 let es = null, chart = null, ticks = [], meta = {}, currentKey = null;
 
+// Codes (MI, IND ...) are used internally; people see full names where the server sent them.
+function nameOf(code, m = meta) {
+  if (!m) return code;
+  if (code === m.team1) return m.team1_name || code;
+  if (code === m.team2) return m.team2_name || code;
+  return code;
+}
+
 function fmtOvers(balls) { return `${Math.floor(balls / 6)}.${balls % 6}`; }
 
 function buildChart() {
@@ -21,7 +29,7 @@ function buildChart() {
         y: { min: 0, max: 100, ticks: { color: "#9099ab", callback: (v) => v + "%" }, grid: { color: (c) => (c.tick.value === 50 ? "#9099ab" : "#262b36") } },
       },
       plugins: { legend: { display: false },
-        tooltip: { callbacks: { label: (c) => (c.datasetIndex === 1 ? "Wicket" : `${meta.team1}: ${c.parsed.y.toFixed(1)}%`) } } },
+        tooltip: { callbacks: { label: (c) => (c.datasetIndex === 1 ? "Wicket" : `${nameOf(meta.team1)}: ${c.parsed.y.toFixed(1)}%`) } } },
     },
   });
 }
@@ -37,7 +45,7 @@ function redraw() {
   $("t1").querySelector(".pct").textContent = p1.toFixed(0) + "%";
   $("t2").querySelector(".pct").textContent = (100 - p1).toFixed(0) + "%";
   $("barFill").style.width = p1 + "%";
-  $("scoreLine").textContent = `${last.bat_team} ${last.score}/${last.wickets}`;
+  $("scoreLine").textContent = `${nameOf(last.bat_team)} ${last.score}/${last.wickets}`;
   $("oversLine").textContent = `(${fmtOvers(last.balls)} ov)`;
   if (last.innings === 2 && last.target) {
     const need = Math.max(last.target - last.score, 0), left = Math.max(120 - last.balls, 0);
@@ -54,8 +62,8 @@ function redraw() {
 function applyMeta(m, status) {
   meta = m || {};
   $("match").hidden = false;
-  $("t1").querySelector(".code").textContent = meta.team1 || "";
-  $("t2").querySelector(".code").textContent = meta.team2 || "";
+  $("t1").querySelector(".code").textContent = meta.team1_name || meta.team1 || "";
+  $("t2").querySelector(".code").textContent = meta.team2_name || meta.team2 || "";
   $("status").textContent = status || "";
   const bits = [meta.venue, meta.date, meta.toss, meta.day_night === true ? "day-night" : null].filter(Boolean);
   $("meta").textContent = bits.join(" · ") + (meta.source === "replay" ? " · REPLAY of a finished match" : "");
@@ -77,7 +85,7 @@ async function loadLive() {
     const list = (await (await fetch("/api/matches")).json()).filter((m) => m.meta.source === "live");
     const sel = $("liveSelect");
     sel.replaceChildren(new Option(list.length ? "— choose —" : "— none right now —", ""));
-    list.forEach((m) => sel.add(new Option(`${m.meta.team1} v ${m.meta.team2} · ${m.status}`, m.key)));
+    list.forEach((m) => sel.add(new Option(`${m.meta.team1_name || m.meta.team1} v ${m.meta.team2_name || m.meta.team2} · ${m.status}`, m.key)));
   } catch (_) { /* server restarting; try again on next tick */ }
 }
 
@@ -87,7 +95,7 @@ async function loadReplays() {
   const list = await (await fetch(url)).json();
   const sel = $("replaySelect");
   sel.replaceChildren();
-  list.forEach((m) => sel.add(new Option(`${m.date} · ${m.comp.toUpperCase()} · ${m.team1} v ${m.team2} (${m.winner} won)`, m.match_id)));
+  list.forEach((m) => sel.add(new Option(`${m.date} · ${m.comp.toUpperCase()} · ${m.team1_name} v ${m.team2_name} (${m.winner_name} won)`, m.match_id)));
 }
 
 async function init() {

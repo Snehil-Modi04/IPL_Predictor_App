@@ -94,6 +94,8 @@ class PageSnapshot:
     series_name: Optional[str] = None   # e.g. "Indian Premier League 2026" / "Bangladesh tour of South Africa, 2026"
     match_type: Optional[str] = None    # Cricbuzz: "International" / "League" / ...
     year: Optional[int] = None
+    team1_name: Optional[str] = None    # full names, for display
+    team2_name: Optional[str] = None
 
     def to_dict(self):
         return asdict(self)
@@ -171,6 +173,7 @@ def parse_page(html: str) -> PageSnapshot:
         innings_scores={i["inningsId"]: i["score"] for i in innings_list if "score" in i},
         commentary=_ball_commentary(text),
         series_name=header.get("seriesName"), match_type=header.get("matchType"), year=header.get("year"),
+        team1_name=(header.get("team1") or {}).get("name"), team2_name=(header.get("team2") or {}).get("name"),
     )
 
 

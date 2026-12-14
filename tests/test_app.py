@@ -213,3 +213,15 @@ def test_team_codes_never_clash_inside_a_match():
         codes.setdefault(short(n), []).append(n)
     assert not {c: v for c, v in codes.items() if len(v) > 1}
     assert short("India") == "IND" and short("Indonesia") == "IDN"
+
+
+@needs_model
+def test_replay_meta_has_full_names():
+    with TestClient(__import__("app.main", fromlist=["app"]).app) as c:
+        row = c.get("/api/replays", params={"comp": "ipl", "limit": 1}).json()[0]
+        assert row["team1_name"] and len(row["team1_name"]) > len(row["team1"]) and row["winner_name"] in (row["team1_name"], row["team2_name"])
+
+
+def test_scraper_reads_full_team_names():
+    snap = parse_page(FIXTURE)
+    assert {snap.team1_name, snap.team2_name} == {"Bangladesh", "South Africa"}

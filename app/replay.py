@@ -80,8 +80,8 @@ def list_replays(models_dir: str, limit: int = 40, season: int | None = None, co
     for r in m.head(limit).itertuples():
         c1, c2 = pair_codes(r.team1, r.team2)
         out.append({"match_id": r.match_id, "season": int(r.year), "date": r.date, "comp": r.comp,
-                    "team1": c1, "team2": c2, "venue": r.venue.title(),
-                    "winner": c1 if r.winner == r.team1 else c2})
+                    "team1": c1, "team2": c2, "team1_name": r.team1, "team2_name": r.team2,
+                    "venue": r.venue.title(), "winner": c1 if r.winner == r.team1 else c2, "winner_name": r.winner})
     return out
 
 
@@ -96,8 +96,9 @@ def _row(models_dir: str, match_id: str):
 def match_meta(models_dir: str, match_id: str) -> dict:
     r = _row(models_dir, match_id)
     c1, c2 = pair_codes(r.team1, r.team2)
-    return {"match_id": str(match_id), "team1": c1, "team2": c2, "venue": r.venue.title(),
-            "date": r.date, "season": int(r.year), "comp": r.comp, "winner": c1 if r.winner == r.team1 else c2,
+    return {"match_id": str(match_id), "team1": c1, "team2": c2, "team1_name": r.team1, "team2_name": r.team2,
+            "venue": r.venue.title(), "date": r.date, "season": int(r.year), "comp": r.comp,
+            "winner": c1 if r.winner == r.team1 else c2, "winner_name": r.winner,
             # the same par/venue adjustment training used for this match
             "ctx": {"par": float(r.par), "venue_adj": float(r.venue_adj), "is_intl": int(r.is_intl),
                     "impact_era": int(r.impact_era), "comp": r.comp, "known": True},

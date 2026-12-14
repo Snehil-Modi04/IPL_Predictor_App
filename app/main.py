@@ -78,7 +78,7 @@ async def _run_replay(app: FastAPI, match_id: str, rate: float):
         await board.publish(key, make_tick(meta, app.state.predictor, st, seq)); seq += 1
         if rate > 0:
             await asyncio.sleep(1.0 / rate)
-    await board.set_status(key, f"finished — {meta.get('winner') or 'no result'} won")
+    await board.set_status(key, f"finished — {meta.get('winner_name') or 'no result'} won")
 
 
 @app.post("/api/replay/{match_id}")

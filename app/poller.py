@@ -105,7 +105,8 @@ class LivePoller:
                 delay = POLL_SECONDS
                 comp = detect_competition(snap.series_name, snap.match_type)
                 ctx = self.predictor.context(comp, snap.venue, snap.year)
-                meta = {"match_id": int(mid), "team1": snap.team1, "team2": snap.team2, "venue": snap.venue,
+                meta = {"match_id": int(mid), "team1": snap.team1, "team2": snap.team2,
+                        "team1_name": snap.team1_name, "team2_name": snap.team2_name, "venue": snap.venue,
                         "source": "live", "format": snap.format, "day_night": snap.day_night,
                         "series": snap.series_name, "comp": ctx["comp"], "ctx": ctx,
                         "note": None if ctx["known"] else "competition not in the training data; using the all-T20 average",
