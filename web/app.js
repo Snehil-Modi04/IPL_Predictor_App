@@ -102,7 +102,9 @@ async function init() {
   $("liveSelect").onchange = (e) => e.target.value && open(e.target.value);
   $("replayBtn").onclick = async () => {
     const id = $("replaySelect").value; if (!id) return;
-    const r = await (await fetch("/api/replay/" + id + "?rate=8", { method: "POST" })).json();
+    const resp = await fetch("/api/replay/" + id + "?rate=8", { method: "POST" });
+    const r = await resp.json();
+    if (!resp.ok) { $("match").hidden = false; $("status").textContent = r.detail || "replay failed"; return; }
     open(r.key);
   };
   await loadReplays();

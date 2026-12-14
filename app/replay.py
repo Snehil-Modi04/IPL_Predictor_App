@@ -86,11 +86,25 @@ def match_meta(models_dir: str, match_id: str) -> dict:
             "_team1_full": r.team1}
 
 
+def data_root(data_dir: str) -> Path:
+    root = Path(data_dir) / "cricsheet"
+    return root if root.exists() else Path(data_dir)
+
+
+def check_data(models_dir: str, data_dir: str, match_id: str) -> None:
+    """Raise FileNotFoundError with a plain-English message if this match's zip is not on disk."""
+    r = _row(models_dir, match_id)
+    from app.cricsheet import find_sources
+    if r.src not in find_sources(data_root(data_dir)):
+        raise FileNotFoundError(
+            f"Replay data missing: put {r.src}_json.zip (unzipped, as downloaded) in {Path(data_dir) / 'cricsheet'} "
+            "and restart the server. See data/README.txt.")
+
+
 def replay_states(models_dir: str, data_dir: str, match_id: str):
     """Yield one state dict per delivery (after the delivery), in order."""
     r = _row(models_dir, match_id)
-    root = Path(data_dir) / "cricsheet"
-    d = read_match(root if root.exists() else Path(data_dir), r.src, str(match_id))
+    d = read_match(data_root(data_dir), r.src, str(match_id))
     for st in deliveries(d):
         st["bat_team"] = short(st["bat_team"])
         yield st

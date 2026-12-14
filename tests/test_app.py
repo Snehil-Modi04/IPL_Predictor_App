@@ -185,3 +185,14 @@ def test_sanity_checks():
     assert sanity_problems(None, PageSnapshot(**d))
     d = snap.to_dict(); d.update(legal_balls=snap.legal_balls - 5)
     assert "balls went backwards" in sanity_problems(snap, PageSnapshot(**d))
+
+
+@needs_model
+def test_replay_without_data_fails_loudly(monkeypatch, tmp_path):
+    import app.main as m
+    monkeypatch.setattr(m, "DATA_DIR", str(tmp_path))
+    with TestClient(m.app) as c:
+        rid = c.get("/api/replays", params={"limit": 1}).json()[0]["match_id"]
+        r = c.post(f"/api/replay/{rid}", params={"rate": 0})
+        assert r.status_code == 503 and "zip" in r.json()["detail"]
+        assert c.get("/api/health").json()["replay_data_zips"] == []

@@ -59,7 +59,12 @@ async def _run_replay(app: FastAPI, match_id: str, rate: float):
     m["ticks"].clear()
     await board.set_status(key, "replaying")
     seq = 0
-    states = list(rp.replay_states(MODELS_DIR, DATA_DIR, match_id))
+    try:
+        states = list(rp.replay_states(MODELS_DIR, DATA_DIR, match_id))
+    except Exception as e:                       # never leave the page stuck on "replaying"
+        log.exception("replay %s failed", match_id)
+        await board.set_status(key, f"replay failed: {e}")
+        return
     # opening state of each innings so the chart starts at the first ball
     opening = {}
     for st in states:
@@ -80,8 +85,11 @@ async def _run_replay(app: FastAPI, match_id: str, rate: float):
 async def start_replay(match_id: str = Path_(..., pattern=r"^[0-9]{1,12}$"), rate: float = Query(6.0, ge=0, le=200)):
     try:
         rp.match_meta(MODELS_DIR, match_id)
+        rp.check_data(MODELS_DIR, DATA_DIR, match_id)
     except KeyError:
         raise HTTPException(404, "unknown match id")
+    except FileNotFoundError as e:
+        raise HTTPException(503, str(e))
     key = f"replay-{match_id}"
     tasks = app.state.replays
     if key in tasks and not tasks[key].done():
@@ -167,6 +175,7 @@ def health():
                          "poll_errors": app.state.poller.errors.get(key, 0)})
     return {"ok": True, "model_par": app.state.predictor.global_par, "as_of_year": app.state.predictor.as_of_year,
             "competition_par": app.state.predictor.comp_par,
+            "replay_data_zips": sorted(p.name for p in rp.data_root(DATA_DIR).glob("*_json.zip")),
             "discovery": LIVE_DISCOVERY, "live": live}
 
 
