@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import replay as rp
 from app.board import MatchBoard, make_tick
+from app.cricsheet import find_sources
 from app.model import Predictor
 from app.poller import LivePoller
 
@@ -175,7 +176,7 @@ def health():
                          "poll_errors": app.state.poller.errors.get(key, 0)})
     return {"ok": True, "model_par": app.state.predictor.global_par, "as_of_year": app.state.predictor.as_of_year,
             "competition_par": app.state.predictor.comp_par,
-            "replay_data_zips": sorted(p.name for p in rp.data_root(DATA_DIR).glob("*_json.zip")),
+            "replay_data": sorted(find_sources(rp.data_root(DATA_DIR))),   # competitions whose zips or unzipped folders are found
             "discovery": LIVE_DISCOVERY, "live": live}
 
 

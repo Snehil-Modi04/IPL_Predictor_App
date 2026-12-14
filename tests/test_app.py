@@ -195,7 +195,7 @@ def test_replay_without_data_fails_loudly(monkeypatch, tmp_path):
         rid = c.get("/api/replays", params={"limit": 1}).json()[0]["match_id"]
         r = c.post(f"/api/replay/{rid}", params={"rate": 0})
         assert r.status_code == 503 and "zip" in r.json()["detail"]
-        assert c.get("/api/health").json()["replay_data_zips"] == []
+        assert c.get("/api/health").json()["replay_data"] == []
 
 
 @needs_model
