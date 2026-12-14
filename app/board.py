@@ -26,6 +26,7 @@ def make_tick(meta: dict, predictor: Predictor, st: dict, seq: int) -> dict:
         "p_bat": round(pred.p_bat, 4), "p_team1": round(p_team1, 4), "reliability": pred.reliability,
         "x": (st["innings"] - 1) * 120 + st["balls"],
         "exact": st.get("exact", True), "note": st.get("note"), "ts": int(time.time() * 1000),
+        "cb": None if st.get("cb_p_team1") is None else round(st["cb_p_team1"] / 100, 4),   # Cricbuzz's own number, for comparison
     }
 
 

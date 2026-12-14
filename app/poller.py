@@ -144,12 +144,17 @@ class LivePoller:
         if first or new_innings:   # the chart starts where we first see the match / each innings
             st = {**base, "score": snap.score, "wickets": snap.wickets or 0, "balls": snap.legal_balls,
                   "note": "tracking started here" if first else f"innings {snap.innings} started"}
+            if first:
+                st["cb_p_team1"] = snap.cb_p_team1
             await self.board.publish(key, make_tick(self.board.matches[key]["meta"], self.predictor, st,
                                                     self.board.next_seq(key)))
-        for ev in tracker.update(snap):
+        events = tracker.update(snap)
+        for i, ev in enumerate(events):
             st = {**base, "score": ev.score, "wickets": ev.wickets, "balls": ev.legal_balls, "over": ev.over,
                   "ball_in_over": ev.ball_in_over, "runs_on_ball": ev.runs, "legal": ev.legal, "wicket": ev.wicket,
                   "batter": ev.batter, "bowler": ev.bowler, "exact": ev.exact, "note": ev.note}
+            if i == len(events) - 1:       # the page shows one number: it belongs to the newest ball of this poll only
+                st["cb_p_team1"] = snap.cb_p_team1
             await self.board.publish(key, make_tick(self.board.matches[key]["meta"], self.predictor, st,
                                                     self.board.next_seq(key)))
 

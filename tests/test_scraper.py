@@ -100,3 +100,51 @@ def test_tracker_innings_are_independent(snap):
     assert t.update(_snap(snap, innings=2, score=0, wickets=0, legal_balls=0, commentary=[])) == []
     ev = t.update(_snap(snap, innings=2, score=4, wickets=0, legal_balls=1, commentary=[]))
     assert ev[0].innings == 2 and ev[0].runs == 4
+
+
+# ---------------------------------------------------------------- Cricbuzz's own win probability
+def _wp(a_short, pa, b_short, pb):
+    return ('x,"winProbability":{"matchId":1,"drawTiePercent":0,"team1":{"id":1,"percent":%s,"name":"A","shortName":"%s"},'
+            '"team2":{"id":2,"percent":%s,"name":"B","shortName":"%s"}},y') % (pa, a_short, pb, b_short)
+
+
+def test_cricbuzz_win_percent_same_and_swapped_order():
+    from app.scraper import cricbuzz_win_percent as f
+    assert f(_wp("AAA", 57, "BBB", 43), "AAA", "BBB") == 57.0
+    assert f(_wp("BBB", 43, "AAA", 57), "AAA", "BBB") == 57.0        # Cricbuzz lists the teams the other way round
+
+
+def test_cricbuzz_win_percent_refuses_bad_input():
+    from app.scraper import cricbuzz_win_percent as f
+    assert f("no such field", "AAA", "BBB") is None
+    assert f(_wp("AAA", 57, "BBB", 43), "AAA", "CCC") is None          # names do not match the match header
+    assert f(_wp("AAA", 157, "BBB", -57), "AAA", "BBB") is None        # impossible percentages
+    assert f(_wp("AAA", '"n/a"', "BBB", 43), "AAA", "BBB") is None
+
+
+def test_tick_carries_cricbuzz_number():
+    from app.board import make_tick
+    from app.model import Predictor
+    P = Predictor("models")
+    meta = {"team1": "AAA", "team2": "BBB", "ctx": P.context("ilt20", None, 2026)}
+    st = {"innings": 2, "bat_team": "AAA", "score": 100, "wickets": 3, "balls": 60, "target": 170}
+    assert make_tick(meta, P, st, 0)["cb"] is None
+    assert make_tick(meta, P, {**st, "cb_p_team1": 55.0}, 1)["cb"] == 0.55
+
+
+def test_compare_csv_endpoint():
+    import importlib
+    from fastapi.testclient import TestClient
+    m = importlib.import_module("app.main")
+    with TestClient(m.app) as c:
+        assert c.get("/api/compare/nope").status_code == 404
+        b = m.app.state.board
+        b.ensure("live-9", {"source": "live", "team1": "AAA", "team2": "BBB"}, persist=False)
+        b.matches["live-9"]["ticks"] += [
+            {"seq": 0, "innings": 2, "over": 5, "ball": 1, "score": 50, "wickets": 1, "balls": 31, "p_team1": 0.60, "cb": None},
+            {"seq": 1, "innings": 2, "over": 5, "ball": 2, "score": 56, "wickets": 1, "balls": 32, "p_team1": 0.66, "cb": 0.58}]
+        r = c.get("/api/compare/live-9")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+        lines = r.text.strip().splitlines()
+        assert len(lines) == 2                                         # header + the one ball that has Cricbuzz's number
+        assert lines[1].split(",")[-3:] == ["66.0", "58.0", "8.0"]

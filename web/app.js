@@ -25,7 +25,9 @@ function buildChart() {
     data: { datasets: [{ data: [], parsing: false, borderColor: "#4cc2ff", backgroundColor: "rgba(76,194,255,.15)",
                          fill: { target: { value: 50 } }, pointRadius: 0, borderWidth: 2, tension: 0.15 },
                        { data: [], parsing: false, showLine: false, borderColor: "#ff5d5d", backgroundColor: "#ff5d5d",
-                         pointRadius: 4, pointStyle: "circle" }] },
+                         pointRadius: 4, pointStyle: "circle" },
+                       { data: [], parsing: false, borderColor: "#ff9f43", backgroundColor: "#ff9f43", borderDash: [5, 4],
+                         borderWidth: 1.5, pointRadius: 2, tension: 0, fill: false }] },   // Cricbuzz's own number (live matches)
     options: {
       animation: false, maintainAspectRatio: false, responsive: true,
       scales: {
@@ -34,7 +36,7 @@ function buildChart() {
         y: { min: 0, max: 100, ticks: { color: "#9099ab", callback: (v) => v + "%" }, grid: { color: (c) => (c.tick.value === 50 ? "#9099ab" : "#262b36") } },
       },
       plugins: { legend: { display: false },
-        tooltip: { callbacks: { label: (c) => (c.datasetIndex === 1 ? "Wicket" : `${nameOf(meta.team1)}: ${c.parsed.y.toFixed(1)}%`) } } },
+        tooltip: { callbacks: { label: (c) => (c.datasetIndex === 1 ? "Wicket" : c.datasetIndex === 2 ? `Cricbuzz: ${c.parsed.y.toFixed(0)}%` : `${nameOf(meta.team1)}: ${c.parsed.y.toFixed(1)}%`) } } },
     },
   });
 }
@@ -57,7 +59,17 @@ function redraw() {
   const vis = ticks.slice(0, cur + 1);
   chart.data.datasets[0].data = vis.map((t) => ({ x: t.x, y: t.p_team1 * 100 }));
   chart.data.datasets[1].data = vis.filter((t) => t.wicket).map((t) => ({ x: t.x, y: t.p_team1 * 100 }));
+  const cbv = vis.filter((t) => t.cb !== null && t.cb !== undefined);
+  chart.data.datasets[2].data = cbv.map((t) => ({ x: t.x, y: t.cb * 100 }));
   chart.update("none");
+  const cbLine = $("cbLine"), csv = $("cbCsv");
+  if (cbv.length) {
+    const c = cbv[cbv.length - 1], gap = (c.p_team1 - c.cb) * 100;
+    const avg = cbv.reduce((a, t) => a + Math.abs(t.p_team1 - t.cb) * 100, 0) / cbv.length;
+    cbLine.hidden = csv.hidden = false;
+    cbLine.textContent = `${nameOf(meta.team1)} win chance — this model ${(c.p_team1 * 100).toFixed(0)}% · Cricbuzz ${(c.cb * 100).toFixed(0)}% (gap ${gap >= 0 ? "+" : ""}${gap.toFixed(1)}) · average gap over ${cbv.length} captured ball${cbv.length === 1 ? "" : "s"}: ${avg.toFixed(1)} points`;
+    csv.href = "/api/compare/" + encodeURIComponent(currentKey);
+  } else { cbLine.hidden = csv.hidden = true; }
   const last = vis[vis.length - 1];
   if (!last) return;
   const p1 = last.p_team1 * 100;

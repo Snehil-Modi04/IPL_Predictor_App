@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi import Path as Path_
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import replay as rp
@@ -139,6 +139,26 @@ def match(key: str):
     if not m:
         raise HTTPException(404, "unknown match")
     return {"key": key, "meta": m["meta"], "status": m.get("status", ""), "ticks": m["ticks"]}
+
+
+@app.get("/api/compare/{key}")
+def compare(key: str):
+    """CSV of this model vs Cricbuzz's own win probability (team1), for every ball where Cricbuzz's number was captured."""
+    import csv, io
+    m = app.state.board.matches.get(key)
+    if not m:
+        raise HTTPException(404, "unknown match")
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["seq", "innings", "over", "ball", "score", "wickets", "legal_balls", "model_team1_pct", "cricbuzz_team1_pct", "gap_points"])
+    for t in m["ticks"]:
+        if t.get("cb") is not None:
+            mine, cb = t["p_team1"] * 100, t["cb"] * 100
+            w.writerow([t["seq"], t["innings"], t.get("over"), t.get("ball"), t["score"], t["wickets"], t["balls"],
+                        round(mine, 1), round(cb, 1), round(mine - cb, 1)])
+    safe = "".join(ch for ch in key if ch.isalnum() or ch in "-_")
+    return Response(out.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-comparison.csv"'})
 
 
 @app.get("/api/stream/{key}")

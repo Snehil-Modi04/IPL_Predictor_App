@@ -96,6 +96,7 @@ class PageSnapshot:
     year: Optional[int] = None
     team1_name: Optional[str] = None    # full names, for display
     team2_name: Optional[str] = None
+    cb_p_team1: Optional[float] = None   # Cricbuzz's own win probability for team1, 0-100 (None if the page has none)
 
     def to_dict(self):
         return asdict(self)
@@ -104,6 +105,26 @@ class PageSnapshot:
 def _overs_to_balls(overs: float) -> int:
     whole = int(overs)
     return whole * 6 + int(round((overs - whole) * 10))
+
+
+def cricbuzz_win_percent(text: str, team1_short: str | None, team2_short: str | None) -> Optional[float]:
+    """Cricbuzz's displayed win probability for team1, from the page's `winProbability` object.
+    Returns None unless the two percentages are sane and the team names match the match header."""
+    wp = _object_after(text, "winProbability", "team1")
+    if not wp:
+        return None
+    a, b = wp.get("team1") or {}, wp.get("team2") or {}
+    try:
+        pa, pb = float(a["percent"]), float(b["percent"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (0 <= pa <= 100 and 0 <= pb <= 100):
+        return None
+    if a.get("shortName") == team1_short and b.get("shortName") == team2_short:
+        return pa
+    if a.get("shortName") == team2_short and b.get("shortName") == team1_short:
+        return pb
+    return None
 
 
 def parse_page(html: str) -> PageSnapshot:
@@ -174,6 +195,7 @@ def parse_page(html: str) -> PageSnapshot:
         commentary=_ball_commentary(text),
         series_name=header.get("seriesName"), match_type=header.get("matchType"), year=header.get("year"),
         team1_name=(header.get("team1") or {}).get("name"), team2_name=(header.get("team2") or {}).get("name"),
+        cb_p_team1=cricbuzz_win_percent(text, team1, team2),
     )
 
 
