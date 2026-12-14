@@ -19,7 +19,7 @@ uvicorn app.main:app --port 8000                  # open http://localhost:8000, 
 pytest                                            # 34 tests (data-dependent ones skip if the zips are missing)
 ```
 
-Live tracking: `LIVE_DISCOVERY=1 uvicorn app.main:app` (finds live T20 matches on Cricbuzz every 5 min),
+Live tracking is on by default: the server finds live T20 matches on Cricbuzz every 5 min and lists them under "Live now" (`LIVE_DISCOVERY=0` turns it off),
 or track one manually: `curl -X POST "localhost:8000/api/track?url=https://www.cricbuzz.com/live-cricket-scores/<id>/<slug>"`.
 
 ## Deploy (one small always-on server)

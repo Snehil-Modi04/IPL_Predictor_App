@@ -26,7 +26,7 @@ DATA_DIR = os.getenv("DATA_DIR", str(ROOT / "data"))
 MODELS_DIR = os.getenv("MODELS_DIR", str(ROOT / "models"))
 DB_PATH = os.getenv("DB_PATH", str(ROOT / "data" / "live.sqlite"))
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")          # protects POST /api/track when set
-LIVE_DISCOVERY = os.getenv("LIVE_DISCOVERY", "0") == "1"
+LIVE_DISCOVERY = os.getenv("LIVE_DISCOVERY", "1") == "1"      # on by default; LIVE_DISCOVERY=0 turns it off
 MAX_REPLAYS = 20
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("app")

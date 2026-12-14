@@ -48,6 +48,7 @@ class LivePoller:
         self.client = client or httpx.AsyncClient(headers={"User-Agent": UA}, timeout=20, follow_redirects=True)
         self.tasks: dict[str, asyncio.Task] = {}
         self.errors: dict[str, int] = {}
+        self.finished: set[str] = set()      # match ids seen as complete/abandoned: not fetched again
 
     # ---- discovery -------------------------------------------------------
     async def fetch_html(self, path_or_url: str) -> str:
@@ -65,7 +66,7 @@ class LivePoller:
         started = []
         for mid, slug in found.items():
             key = f"live-{mid}"
-            if key in self.tasks or len(self.tasks) >= MAX_TRACKED:
+            if key in self.tasks or mid in self.finished or len(self.tasks) >= MAX_TRACKED:
                 continue
             try:
                 snap = parse_page(await self.fetch_html(f"/live-cricket-scores/{mid}/{slug}"))
@@ -75,6 +76,8 @@ class LivePoller:
             if snap.format == "T20" and snap.state.lower() not in NOT_LIVE and snap.legal_balls is not None:
                 self.track(mid, slug)
                 started.append(key)
+            elif snap.state.lower() in ("complete", "abandon", "abandoned", "no result") or snap.format != "T20":
+                self.finished.add(mid)       # finished, or not a T20: skip it in later rounds
             await asyncio.sleep(1.0)   # be gentle between page fetches
         return started
 
