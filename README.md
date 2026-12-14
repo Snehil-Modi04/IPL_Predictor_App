@@ -19,6 +19,8 @@ uvicorn app.main:app --port 8000                  # open http://localhost:8000, 
 pytest                                            # 34 tests (data-dependent ones skip if the zips are missing)
 ```
 
+Replay controls: pause / play, previous and next ball, and a full-width slider to jump to any ball. On a live match the same controls let you look back and jump to live.
+
 Live tracking is on by default: the server finds live T20 matches on Cricbuzz every 5 min and lists them under "Live now" (`LIVE_DISCOVERY=0` turns it off),
 or track one manually: `curl -X POST "localhost:8000/api/track?url=https://www.cricbuzz.com/live-cricket-scores/<id>/<slug>"`.
 

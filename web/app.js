@@ -2,6 +2,11 @@
 // All text from the server is inserted with textContent (never innerHTML): team/player names come from a scraped source.
 const $ = (id) => document.getElementById(id);
 let es = null, chart = null, ticks = [], meta = {}, currentKey = null;
+// Playback: `cur` is the tick being shown. Replays are played by the page itself (the server sends the whole match at once),
+// so pause / step / scrub never spoil the result. For a live match, `playing` means "follow the latest ball".
+let cur = 0, playing = true, timer = null, firstHistory = true, serverStatus = "";
+const PLAY_MS = 125;                       // replay speed: 8 balls per second
+const isLive = () => meta.source === "live";
 
 // Codes (MI, IND ...) are used internally; people see full names where the server sent them.
 function nameOf(code, m = meta) {
@@ -34,12 +39,26 @@ function buildChart() {
   });
 }
 
+function syncControls() {
+  const n = ticks.length, scrub = $("scrub");
+  scrub.max = Math.max(n - 1, 0); scrub.value = cur; scrub.disabled = n < 2;
+  $("prevBtn").disabled = cur <= 0; $("nextBtn").disabled = cur >= n - 1;
+  const atEnd = n > 0 && cur >= n - 1;
+  $("playBtn").textContent = playing ? "⏸ Pause" : isLive() ? "● Back to live" : atEnd ? "↻ Play again" : "▶ Play";
+  const behind = n - 1 - cur;
+  $("pos").textContent = !n ? "" : isLive() ? (playing ? "LIVE" : `${behind} ball${behind === 1 ? "" : "s"} behind live`) : `ball ${cur + 1} of ${n}`;
+  // a replay is played by this page, so the server's "finished — X won" must wait until the last ball is on screen
+  $("status").textContent = (meta.source === "replay" && n > 0 && !atEnd) ? "replaying" : serverStatus;
+}
+
 function redraw() {
+  syncControls();
   if (!chart) return;
-  chart.data.datasets[0].data = ticks.map((t) => ({ x: t.x, y: t.p_team1 * 100 }));
-  chart.data.datasets[1].data = ticks.filter((t) => t.wicket).map((t) => ({ x: t.x, y: t.p_team1 * 100 }));
+  const vis = ticks.slice(0, cur + 1);
+  chart.data.datasets[0].data = vis.map((t) => ({ x: t.x, y: t.p_team1 * 100 }));
+  chart.data.datasets[1].data = vis.filter((t) => t.wicket).map((t) => ({ x: t.x, y: t.p_team1 * 100 }));
   chart.update("none");
-  const last = ticks[ticks.length - 1];
+  const last = vis[vis.length - 1];
   if (!last) return;
   const p1 = last.p_team1 * 100;
   $("t1").querySelector(".pct").textContent = p1.toFixed(0) + "%";
@@ -51,7 +70,7 @@ function redraw() {
     const need = Math.max(last.target - last.score, 0), left = Math.max(120 - last.balls, 0);
     $("chaseLine").textContent = need > 0 ? `Target ${last.target} · need ${need} from ${left} balls` : `Target ${last.target} reached`;
   } else { $("chaseLine").textContent = last.innings === 1 ? "1st innings" : ""; }
-  const lb = [...ticks].reverse().find((t) => t.legal !== undefined && t.runs !== null && t.runs !== undefined);
+  const lb = [...vis].reverse().find((t) => t.legal !== undefined && t.runs !== null && t.runs !== undefined);
   $("lastBall").textContent = lb ? `Last ball: ${lb.wicket ? "WICKET" : lb.runs + (lb.legal ? "" : " (extra)")}${lb.bowler && lb.batter ? " · " + lb.bowler + " to " + lb.batter : ""}` : "";
   const note = $("reliability");
   if (meta.note) { note.hidden = false; note.textContent = meta.note; }
@@ -59,24 +78,54 @@ function redraw() {
   else { note.hidden = true; }
 }
 
+function step(d) {
+  if (!ticks.length) return;
+  cur = Math.min(Math.max(cur + d, 0), ticks.length - 1);
+  playing = isLive() && cur >= ticks.length - 1;       // stepping pauses a replay; reaching the newest ball rejoins live
+  redraw();
+}
+
+function togglePlay() {
+  if (!ticks.length) return;
+  if (isLive()) { playing = !playing; if (playing) cur = ticks.length - 1; }
+  else if (playing) { playing = false; }
+  else { if (cur >= ticks.length - 1) cur = 0; playing = true; }
+  redraw();
+}
+
+function startTimer() {
+  clearInterval(timer);
+  timer = setInterval(() => {
+    if (!playing || isLive() || !ticks.length) return;
+    if (cur < ticks.length - 1) { cur++; redraw(); }
+    else if (serverStatus.startsWith("finished")) { playing = false; redraw(); }   // reached the end of the match
+  }, PLAY_MS);
+}
+
 function applyMeta(m, status) {
   meta = m || {};
   $("match").hidden = false;
   $("t1").querySelector(".code").textContent = meta.team1_name || meta.team1 || "";
   $("t2").querySelector(".code").textContent = meta.team2_name || meta.team2 || "";
-  $("status").textContent = status || "";
+  serverStatus = status || "";
   const bits = [meta.venue, meta.date, meta.toss, meta.day_night === true ? "day-night" : null].filter(Boolean);
   $("meta").textContent = bits.join(" · ") + (meta.source === "replay" ? " · REPLAY of a finished match" : "");
 }
 
 function open(key) {
   if (es) es.close();
-  currentKey = key; ticks = [];
+  currentKey = key; ticks = []; cur = 0; playing = true; firstHistory = true; serverStatus = "";
+  startTimer();
   buildChart();
   es = new EventSource("/api/stream/" + encodeURIComponent(key));
-  es.addEventListener("history", (e) => { const d = JSON.parse(e.data); applyMeta(d.meta, d.status); ticks = d.ticks; redraw(); });
-  es.addEventListener("tick", (e) => { ticks.push(JSON.parse(e.data).tick); redraw(); });
-  es.addEventListener("status", (e) => { const d = JSON.parse(e.data); $("status").textContent = d.status; });
+  es.addEventListener("history", (e) => {
+    const d = JSON.parse(e.data); applyMeta(d.meta, d.status); ticks = d.ticks;
+    if (firstHistory) { cur = isLive() ? Math.max(ticks.length - 1, 0) : 0; playing = true; firstHistory = false; }
+    else cur = Math.min(cur, Math.max(ticks.length - 1, 0));            // reconnect: keep the viewer where they were
+    redraw();
+  });
+  es.addEventListener("tick", (e) => { ticks.push(JSON.parse(e.data).tick); if (isLive() && playing) cur = ticks.length - 1; redraw(); });
+  es.addEventListener("status", (e) => { serverStatus = JSON.parse(e.data).status; syncControls(); });
   es.onerror = () => { $("status").textContent = "reconnecting…"; };
 }
 
@@ -108,9 +157,13 @@ async function init() {
   for (let y = new Date().getFullYear(); y >= 2008; y--) ss.add(new Option(String(y), y));
   ss.onchange = loadReplays; cs.onchange = loadReplays;
   $("liveSelect").onchange = (e) => e.target.value && open(e.target.value);
+  $("playBtn").onclick = togglePlay;
+  $("prevBtn").onclick = () => step(-1);
+  $("nextBtn").onclick = () => step(1);
+  $("scrub").oninput = (e) => { cur = +e.target.value; playing = isLive() && cur >= ticks.length - 1; redraw(); };
   $("replayBtn").onclick = async () => {
     const id = $("replaySelect").value; if (!id) return;
-    const resp = await fetch("/api/replay/" + id + "?rate=8", { method: "POST" });
+    const resp = await fetch("/api/replay/" + id + "?rate=0", { method: "POST" });
     const r = await resp.json();
     if (!resp.ok) { $("match").hidden = false; $("status").textContent = r.detail || "replay failed"; return; }
     open(r.key);

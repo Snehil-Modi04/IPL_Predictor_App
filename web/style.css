@@ -31,7 +31,15 @@ button:hover{filter:brightness(1.08)}
 .note{color:#f3c969;background:#2a2412;border:1px solid #4a3d16;border-radius:8px;padding:8px 10px;font-size:.85rem}
 .meta{margin:.5rem 0 0}
 .foot{color:var(--mute);font-size:.75rem;margin:18px 0 40px}
+.controls{margin-top:10px}
+#scrub{width:100%;margin:0 0 8px;accent-color:var(--a)}
+.ctrlrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ctrlrow button{padding:8px 12px;min-width:7.5rem}
+button.ghost{background:#0f1218;color:var(--text);border:1px solid var(--line)}
+button:disabled{opacity:.4;cursor:default;filter:none}
+#pos{margin-left:auto;color:var(--mute);font-size:.85rem;font-variant-numeric:tabular-nums}
 @media (max-width:520px){
+  .ctrlrow button{flex:1;min-width:0}#pos{flex-basis:100%;margin:0;text-align:center}
   .pct{font-size:1.6rem}.code{font-size:.95rem}.chartwrap{height:220px}
   .teams{grid-template-columns:1fr 1fr;row-gap:2px}
   .team,.team.right{flex-direction:column;gap:0;align-items:flex-start}

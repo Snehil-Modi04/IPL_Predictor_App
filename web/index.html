@@ -40,6 +40,15 @@
     </div>
     <div class="bar"><div id="barFill"></div></div>
     <div class="chartwrap"><canvas id="chart" role="img" aria-label="Win probability over the match"></canvas></div>
+    <div class="controls">
+      <input type="range" id="scrub" min="0" max="0" value="0" step="1" aria-label="Jump to any ball of the match">
+      <div class="ctrlrow">
+        <button id="prevBtn" type="button" class="ghost" title="Previous ball">◀ Prev</button>
+        <button id="playBtn" type="button">⏸ Pause</button>
+        <button id="nextBtn" type="button" class="ghost" title="Next ball">Next ▶</button>
+        <span id="pos" aria-live="polite"></span>
+      </div>
+    </div>
     <div class="score">
       <div><span class="big" id="scoreLine">–</span> <span id="oversLine"></span></div>
       <div id="chaseLine"></div>
