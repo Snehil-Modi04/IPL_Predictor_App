@@ -225,3 +225,29 @@ def test_replay_meta_has_full_names():
 def test_scraper_reads_full_team_names():
     snap = parse_page(FIXTURE)
     assert {snap.team1_name, snap.team2_name} == {"Bangladesh", "South Africa"}
+
+
+# ---------------------------------------------------------------- venue-name matching (Cricbuzz vs Cricsheet names)
+def _predictor():
+    from app.model import Predictor
+    return Predictor("models")
+
+
+def test_venue_renames_between_cricbuzz_and_cricsheet():
+    P = _predictor()
+    assert P.venue_lookup("Zayed Cricket Stadium") == P.venue_adj["sheikh zayed stadium, abu dhabi"]   # Cricbuzz wording
+    assert P.venue_lookup("The Gabba") == P.venue_adj["brisbane cricket ground"]
+    assert P.venue_lookup("Optus Stadium") == P.venue_adj["perth stadium"]
+
+
+def test_every_stored_venue_still_finds_itself():
+    P = _predictor()
+    for k, v in P.venue_adj.items():
+        assert P.venue_lookup(k) == v, k
+
+
+def test_unknown_or_ambiguous_venue_gets_no_adjustment():
+    P = _predictor()
+    for name in ["Acharya Stadium", "MRC Cricket Oval", "Basin Reserve", "Some Brand New Stadium", "", None]:
+        assert P.venue_lookup(name) == 0.0, name
+    assert P.venue_match("Stadium")[0] is None        # only generic words: never guess

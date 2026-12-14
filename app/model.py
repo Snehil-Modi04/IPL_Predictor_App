@@ -58,11 +58,57 @@ class Predictor:
         self.par = self.global_par
         self.par_seasons = [self.as_of_year - 1, self.as_of_year]
 
-    def venue_lookup(self, name: str | None) -> float:
+    # Cricbuzz and Cricsheet name some grounds differently. Renames that matching by words cannot catch:
+    _VENUE_ALIASES = {"the gabba": "brisbane cricket ground", "gabba": "brisbane cricket ground",
+                      "optus stadium": "perth stadium"}
+    _GENERIC = {"the", "stadium", "cricket", "ground", "grounds", "international", "oval", "park", "club", "sports",
+                "complex", "academy", "field", "of", "and", "no", "arena", "gardens"}
+
+    @staticmethod
+    def _norm(name: str) -> str:            # same normalisation as the stored venue keys
+        return re.sub(r"\s+", " ", name.strip().lower())
+
+    def _words(self, name: str) -> frozenset:
+        text = re.sub(r"[^\w ]+", " ", name.lower())
+        return frozenset(w for w in text.split() if w not in self._GENERIC)
+
+    def venue_match(self, name: str | None) -> tuple[str | None, float]:
+        """(matched venue key or None, adjustment). Tries, in order: the exact name, the part before the
+        comma, a known alias, then the distinctive words ("Zayed Cricket Stadium" -> "Sheikh Zayed Stadium").
+        An ambiguous word match returns nothing: no adjustment is better than the wrong ground's."""
         if not name:
-            return 0.0
-        k = re.sub(r"\s+", " ", name.strip().lower())
-        return self.venue_adj.get(k, self._by_base.get(k.split(",")[0].strip(), 0.0))
+            return None, 0.0
+        k = self._norm(name)
+        if k in self.venue_adj:
+            return k, self.venue_adj[k]
+        base = k.split(",")[0].strip()
+        if base in self._by_base:
+            return base, self._by_base[base]
+        alias = self._VENUE_ALIASES.get(base)
+        if alias:
+            for cand in (alias, *[c for c in self.venue_adj if c.split(",")[0].strip() == alias]):
+                if cand in self.venue_adj:
+                    return cand, self.venue_adj[cand]
+        q = self._words(base)
+        if not q:
+            return None, 0.0
+        best, best_extra = [], None
+        for cand in self.venue_adj:
+            w = self._words(cand.split(",")[0])
+            if not w or not (q <= w or w <= q):
+                continue
+            extra = len(w ^ q)
+            if best_extra is None or extra < best_extra:
+                best, best_extra = [cand], extra
+            elif extra == best_extra:
+                best.append(cand)
+        bases = {c.split(",")[0].strip() for c in best}
+        if len(bases) == 1:
+            return best[0], self.venue_adj[best[0]]
+        return None, 0.0
+
+    def venue_lookup(self, name: str | None) -> float:
+        return self.venue_match(name)[1]
 
     def context(self, comp: str | None, venue: str | None = None, year: int | None = None) -> dict:
         """Everything the features need about *where* the match is played. Unknown competition
