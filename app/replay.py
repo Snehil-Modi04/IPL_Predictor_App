@@ -1,0 +1,96 @@
+"""Replay past men's T20 matches (from the Cricsheet zips) through the same tick pipeline as live matches.
+
+The list of matches and the par each one is predicted against come from models/matches.csv (written by
+training); only the one match being replayed is read from its zip.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+import pandas as pd
+
+from app.cricsheet import deliveries, read_match
+
+SHORT = {
+    # IPL
+    "Mumbai Indians": "MI", "Chennai Super Kings": "CSK", "Kolkata Knight Riders": "KKR",
+    "Royal Challengers Bengaluru": "RCB", "Royal Challengers Bangalore": "RCB",
+    "Delhi Capitals": "DC", "Delhi Daredevils": "DD", "Punjab Kings": "PBKS", "Kings XI Punjab": "KXIP",
+    "Rajasthan Royals": "RR", "Sunrisers Hyderabad": "SRH", "Deccan Chargers": "DCH",
+    "Gujarat Titans": "GT", "Lucknow Super Giants": "LSG", "Gujarat Lions": "GL",
+    "Rising Pune Supergiant": "RPS", "Rising Pune Supergiants": "RPS", "Pune Warriors": "PWI",
+    "Kochi Tuskers Kerala": "KTK",
+    # national sides whose initials would be misleading
+    "Netherlands": "NED", "Papua New Guinea": "PNG", "United States of America": "USA",
+    "United Arab Emirates": "UAE", "Hong Kong": "HK", "South Africa": "RSA", "New Zealand": "NZ",
+    "West Indies": "WI", "Sri Lanka": "SL",
+}
+
+COMP_NAMES = {
+    "intl": "T20 internationals", "ipl": "IPL", "bbl": "Big Bash", "psl": "PSL", "cpl": "CPL",
+    "sa20": "SA20", "bpl": "BPL", "ilt20": "ILT20", "mlc": "MLC", "lpl": "LPL", "blast": "T20 Blast",
+}
+
+
+def short(name: str) -> str:
+    if name in SHORT:
+        return SHORT[name]
+    words = [w for w in name.split() if w[:1].isalpha()]
+    if len(words) == 1:
+        return words[0][:3].upper()
+    return "".join(w[0] for w in words).upper()[:4]
+
+
+@lru_cache(maxsize=2)
+def _matches(models_dir: str) -> pd.DataFrame:
+    m = pd.read_csv(Path(models_dir) / "matches.csv", dtype={"match_id": str})
+    return m.sort_values(["date", "match_id"], ascending=[False, False]).reset_index(drop=True)
+
+
+def competitions(models_dir: str) -> list[dict]:
+    m = _matches(models_dir)
+    return [{"code": c, "name": COMP_NAMES.get(c, c.upper()), "matches": int(n)}
+            for c, n in m.groupby("comp").size().sort_values(ascending=False).items()]
+
+
+def list_replays(models_dir: str, limit: int = 40, season: int | None = None, comp: str | None = None) -> list[dict]:
+    m = _matches(models_dir)
+    if comp:
+        m = m[m.comp == comp]
+    if season:
+        m = m[m.year == season]
+    out = []
+    for r in m.head(limit).itertuples():
+        out.append({"match_id": r.match_id, "season": int(r.year), "date": r.date, "comp": r.comp,
+                    "team1": short(r.team1), "team2": short(r.team2), "venue": r.venue.title(),
+                    "winner": short(r.winner)})
+    return out
+
+
+def _row(models_dir: str, match_id: str):
+    m = _matches(models_dir)
+    row = m[m.match_id == str(match_id)]
+    if row.empty:
+        raise KeyError(match_id)
+    return row.iloc[0]
+
+
+def match_meta(models_dir: str, match_id: str) -> dict:
+    r = _row(models_dir, match_id)
+    return {"match_id": str(match_id), "team1": short(r.team1), "team2": short(r.team2), "venue": r.venue.title(),
+            "date": r.date, "season": int(r.year), "comp": r.comp, "winner": short(r.winner),
+            # the same par/venue adjustment training used for this match
+            "ctx": {"par": float(r.par), "venue_adj": float(r.venue_adj), "is_intl": int(r.is_intl),
+                    "impact_era": int(r.impact_era), "comp": r.comp, "known": True},
+            "_team1_full": r.team1}
+
+
+def replay_states(models_dir: str, data_dir: str, match_id: str):
+    """Yield one state dict per delivery (after the delivery), in order."""
+    r = _row(models_dir, match_id)
+    root = Path(data_dir) / "cricsheet"
+    d = read_match(root if root.exists() else Path(data_dir), r.src, str(match_id))
+    for st in deliveries(d):
+        st["bat_team"] = short(st["bat_team"])
+        yield st

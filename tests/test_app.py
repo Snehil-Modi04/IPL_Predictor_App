@@ -1,0 +1,187 @@
+import asyncio
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.board import MatchBoard
+from app.model import Predictor
+from app.poller import LivePoller, sanity_problems
+from app.scraper import BallTracker, parse_page
+
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = (ROOT / "tests" / "fixtures" / "ban_rsa_3rd_t20i.html").read_text(encoding="utf-8")
+HAVE_DATA = bool(list((ROOT / "data" / "cricsheet").glob("*_json.zip")))
+needs_data = pytest.mark.skipif(not HAVE_DATA, reason="Cricsheet zips not in data/cricsheet/")
+HAVE_MODEL = (ROOT / "models" / "winprob.joblib").exists() and (ROOT / "models" / "matches.csv").exists()
+needs_model = pytest.mark.skipif(not HAVE_MODEL, reason="run python -m app.train first")
+
+
+@pytest.fixture(scope="module")
+def predictor():
+    return Predictor(ROOT / "models")
+
+
+# ----------------------------------------------------------------- model
+@needs_model
+def test_chase_probability_moves_the_right_way(predictor):
+    # Same target, same overs; fewer wickets lost must not be worse for the chasing side.
+    a = predictor.predict(2, 90, 2, 60, target=180).p_bat
+    b = predictor.predict(2, 90, 6, 60, target=180).p_bat
+    assert a > b
+    # Needing fewer runs from the same balls is better.
+    assert predictor.predict(2, 130, 3, 90, target=170).p_bat > predictor.predict(2, 100, 3, 90, target=170).p_bat
+
+
+@needs_model
+def test_terminal_states(predictor):
+    assert predictor.predict(2, 181, 5, 100, target=180) .p_bat == 1.0
+    assert predictor.predict(2, 150, 10, 100, target=180).p_bat == 0.0
+    assert predictor.predict(2, 179, 6, 120, target=180).p_bat == 0.5      # tie
+    assert predictor.predict(1, 0, 0, 0).p_bat == 0.5
+
+
+@needs_model
+def test_first_innings_is_capped_and_flagged(predictor):
+    p = predictor.predict(1, 250, 1, 100)
+    assert p.reliability == "low" and 0.10 <= p.p_bat <= 0.90
+
+
+@needs_model
+def test_context_known_unknown_and_venue(predictor):
+    ipl = predictor.context("ipl", "Some Unseen Ground", 2026)
+    assert ipl["known"] and ipl["impact_era"] == 1 and ipl["is_intl"] == 0 and ipl["venue_adj"] == 0.0
+    assert predictor.context("intl")["is_intl"] == 1
+    unk = predictor.context("not-a-league")
+    assert unk["known"] is False and unk["par"] == pytest.approx(predictor.global_par)
+    # an unknown competition is flagged as low reliability even in a chase
+    assert predictor.predict(2, 90, 3, 60, target=170, ctx=unk).reliability == "low"
+    assert predictor.predict(2, 90, 3, 60, target=170, ctx=ipl).reliability == "ok"
+
+
+@needs_model
+def test_higher_par_means_a_tougher_chase_looks_easier(predictor):
+    # Needing 180 is a stiffer ask where par is 150 than where par is 200.
+    low = {**predictor.context("intl"), "par": 150.0}
+    high = {**predictor.context("intl"), "par": 200.0}
+    assert predictor.predict(2, 60, 2, 48, target=180, ctx=high).p_bat > predictor.predict(2, 60, 2, 48, target=180, ctx=low).p_bat
+
+
+def test_detect_competition():
+    from app.model import detect_competition as d
+    assert d("Indian Premier League 2026", "League") == "ipl"
+    assert d("Big Bash League 2026-27") == "bbl"
+    assert d("Women's Big Bash League 2026") is None
+    assert d("Bangladesh tour of South Africa, 2026", "International") == "intl"
+    assert d("ICC Men's T20 World Cup 2026") == "intl"
+    assert d("Some Local Trophy", "Domestic") is None
+
+
+@needs_model
+def test_live_meta_carries_competition_context(predictor):
+    async def go():
+        board = MatchBoard(None)
+        poller = LivePoller(board, predictor)
+        snap = parse_page(FIXTURE)
+        assert snap.series_name and snap.match_type == "International"
+        from app.model import detect_competition
+        ctx = predictor.context(detect_competition(snap.series_name, snap.match_type), snap.venue, snap.year)
+        assert ctx["comp"] == "intl" and ctx["is_intl"] == 1
+        board.ensure("live-2", {"team1": snap.team1, "team2": snap.team2, "source": "live", "ctx": ctx})
+        await poller._emit("live-2", snap, BallTracker(), first=True)
+        assert 0 < board.matches["live-2"]["ticks"][0]["p_bat"] < 1
+        await poller.close()
+    asyncio.run(go())
+
+
+@needs_model
+def test_innings2_requires_target(predictor):
+    with pytest.raises(ValueError):
+        predictor.predict(2, 10, 0, 6)
+
+
+# ----------------------------------------------------------------- api
+@needs_data
+@needs_model
+def test_replay_end_to_end_via_api():
+    with TestClient(__import__("app.main", fromlist=["app"]).app) as c:
+        comps = {x["code"] for x in c.get("/api/competitions").json()}
+        assert {"ipl", "intl"} <= comps
+        assert all(m["comp"] == "bbl" for m in c.get("/api/replays", params={"comp": "bbl", "limit": 5}).json())
+        rid = c.get("/api/replays", params={"limit": 1}).json()[0]["match_id"]
+        r = c.post(f"/api/replay/{rid}", params={"rate": 0})
+        assert r.status_code == 200
+        key = r.json()["key"]
+        for _ in range(100):                      # wait for the replay task to finish
+            d = c.get(f"/api/match/{key}").json()
+            if d["status"].startswith("finished"):
+                break
+            time.sleep(0.1)
+        assert d["status"].startswith("finished")
+        t = d["ticks"]
+        assert [x["seq"] for x in t] == list(range(len(t)))
+        assert all(0.0 <= x["p_team1"] <= 1.0 for x in t)
+        # the final tick must agree with the actual result
+        winner = d["meta"]["winner"]
+        assert (t[-1]["p_team1"] > 0.5) == (winner == d["meta"]["team1"])
+        assert c.get("/api/health").json()["ok"] is True
+        assert c.get("/api/match/nope").status_code == 404
+
+
+@needs_model
+def test_track_rejects_foreign_urls():
+    with TestClient(__import__("app.main", fromlist=["app"]).app) as c:
+        for bad in ("http://169.254.169.254/latest/meta-data", "https://evil.example/live-cricket-scores/1/x",
+                    "https://www.cricbuzz.com/other/1/x", "https://www.cricbuzz.com/live-cricket-scores/abc/x"):
+            assert c.post("/api/track", params={"url": bad}).status_code == 400
+
+
+# ----------------------------------------------------------------- poller
+@needs_model
+def test_emit_publishes_start_tick_and_ball_ticks(predictor):
+    async def go():
+        board = MatchBoard(None)
+        poller = LivePoller(board, predictor)
+        snap = parse_page(FIXTURE)
+        meta = {"team1": snap.team1, "team2": snap.team2, "source": "live"}
+        board.ensure("live-1", meta)
+        tracker = BallTracker()
+        await poller._emit("live-1", snap, tracker, first=True)
+        assert len(board.matches["live-1"]["ticks"]) == 1
+        t0 = board.matches["live-1"]["ticks"][0]
+        assert t0["bat_team"] == "BAN" and t0["balls"] == 31 and t0["innings"] == 1
+        # next poll: one more ball, 4 runs
+        d = snap.to_dict(); d.update(score=snap.score + 4, legal_balls=snap.legal_balls + 1, commentary=[])
+        from app.scraper import PageSnapshot
+        await poller._emit("live-1", PageSnapshot(**d), tracker, first=False)
+        ticks = board.matches["live-1"]["ticks"]
+        assert len(ticks) == 2 and ticks[1]["runs"] == 4 and ticks[1]["balls"] == 32
+        assert ticks[1]["seq"] == 1
+        await poller.close()
+    asyncio.run(go())
+
+
+@needs_model
+def test_discovery_skips_finished_matches(predictor):
+    page = '<a href="/live-cricket-scores/148019/ban-vs-rsa-3rd-t20i-sa-v-ban-2026">x</a>'
+
+    def handler(req: httpx.Request):
+        return httpx.Response(200, text=page if "cricket-match/live-scores" in req.url.path else FIXTURE)
+
+    async def go():
+        poller = LivePoller(MatchBoard(None), predictor, httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        assert await poller.discover_once() == []      # state == Complete, so not tracked
+        await poller.close()
+    asyncio.run(go())
+
+
+def test_sanity_checks():
+    snap = parse_page(FIXTURE)
+    assert sanity_problems(None, snap) == []
+    d = snap.to_dict(); d.update(wickets=11)
+    from app.scraper import PageSnapshot
+    assert sanity_problems(None, PageSnapshot(**d))
+    d = snap.to_dict(); d.update(legal_balls=snap.legal_balls - 5)
+    assert "balls went backwards" in sanity_problems(snap, PageSnapshot(**d))

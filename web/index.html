@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Win probability · T20 match predictor</title>
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>Who wins from here?</h1>
+  <p class="sub">Ball-by-ball win probability for T20 matches</p>
+</header>
+
+<main>
+  <section class="panel" id="picker">
+    <div class="row">
+      <label>Live now
+        <select id="liveSelect"><option value="">— none right now —</option></select>
+      </label>
+      <label>Replay a past match
+        <span class="pair"><select id="replayComp" aria-label="Competition"></select>
+        <select id="replaySeason" aria-label="Year"></select></span>
+      </label>
+    </div>
+    <div class="row">
+      <select id="replaySelect" aria-label="Past match"></select>
+      <button id="replayBtn" type="button">▶ Replay</button>
+    </div>
+  </section>
+
+  <section class="panel" id="match" hidden>
+    <div class="teams">
+      <div class="team" id="t1"><span class="code"></span><span class="pct"></span></div>
+      <div class="status" id="status"></div>
+      <div class="team right" id="t2"><span class="pct"></span><span class="code"></span></div>
+    </div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="chartwrap"><canvas id="chart" role="img" aria-label="Win probability over the match"></canvas></div>
+    <div class="score">
+      <div><span class="big" id="scoreLine">–</span> <span id="oversLine"></span></div>
+      <div id="chaseLine"></div>
+      <div id="lastBall"></div>
+    </div>
+    <p class="note" id="reliability" hidden></p>
+    <p class="meta" id="meta"></p>
+  </section>
+
+  <p class="foot">
+    Estimates from a statistical model trained on men's T20 matches (internationals, IPL, BBL, PSL, CPL, SA20, BPL, ILT20, MLC, LPL, T20 Blast), 2008–2026. Women's and other competitions are not covered. Not betting advice. Early-innings and 1st-innings
+    numbers are noticeably less reliable than late-chase numbers. Score data from public match pages; not affiliated with
+    any league, team or broadcaster.
+  </p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

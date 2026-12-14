@@ -1,0 +1,97 @@
+"""Inference wrapper around the trained win-probability models."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import joblib
+
+from app.features import MAX_BALLS, single_state
+
+# 1st-innings predictions were over-confident on 2024-26 (see models/metrics.json):
+# the model's 90%+ calls came true ~91% of the time and its <10% calls ~1%. We cap them and flag them.
+INN1_CAP = (0.10, 0.90)
+
+# Cricbuzz series names -> competition code used in training
+SERIES_RULES = [
+    (r"indian premier league", "ipl"), (r"big bash", "bbl"), (r"pakistan super league", "psl"),
+    (r"caribbean premier league", "cpl"), (r"\bsa20\b", "sa20"), (r"bangladesh premier league", "bpl"),
+    (r"international league t20|\bilt20\b", "ilt20"), (r"major league cricket", "mlc"),
+    (r"lanka premier league", "lpl"), (r"vitality blast|t20 blast", "blast"),
+]
+
+
+def detect_competition(series_name: str | None, match_type: str | None = None) -> str | None:
+    """Best-effort competition code from Cricbuzz header fields; None if we don't know it."""
+    name = (series_name or "").lower()
+    if "women" in name:
+        return None                       # the model is trained on men's T20 only
+    for pat, code in SERIES_RULES:
+        if re.search(pat, name):
+            return code
+    if (match_type or "").lower() == "international" or " tour of " in name or "t20 world cup" in name:
+        return "intl"
+    return None
+
+
+@dataclass
+class Prediction:
+    p_bat: float           # probability the BATTING side wins
+    reliability: str       # "ok" | "low" (1st innings / unknown competition) | "final" (result decided)
+
+
+class Predictor:
+    def __init__(self, models_dir: str | Path = "models"):
+        d = Path(models_dir)
+        self.models = joblib.load(d / "winprob.joblib")
+        meta = json.loads((d / "meta.json").read_text())
+        self.as_of_year = int(meta["as_of_year"])
+        self.global_par = float(meta["global_par"])
+        self.comp_par: dict[str, float] = meta["comp_par"]
+        self.venue_adj: dict[str, float] = meta["venue_adj"]
+        self._by_base = {}
+        for k, v in self.venue_adj.items():
+            self._by_base.setdefault(k.split(",")[0].strip(), v)
+        # kept for /api/health
+        self.par = self.global_par
+        self.par_seasons = [self.as_of_year - 1, self.as_of_year]
+
+    def venue_lookup(self, name: str | None) -> float:
+        if not name:
+            return 0.0
+        k = re.sub(r"\s+", " ", name.strip().lower())
+        return self.venue_adj.get(k, self._by_base.get(k.split(",")[0].strip(), 0.0))
+
+    def context(self, comp: str | None, venue: str | None = None, year: int | None = None) -> dict:
+        """Everything the features need about *where* the match is played. Unknown competition
+        falls back to the all-T20 par and marks predictions 'low'."""
+        known = comp in self.comp_par
+        vadj = self.venue_lookup(venue)
+        par = (self.comp_par[comp] if known else self.global_par) * (1 + vadj)
+        year = year or self.as_of_year
+        return {"comp": comp if known else None, "par": round(par, 2), "venue_adj": round(vadj, 4),
+                "is_intl": int(comp == "intl"), "impact_era": int(comp == "ipl" and year >= 2023),
+                "known": known}
+
+    def predict(self, innings: int, runs: int, wickets: int, balls: int,
+                target: int | None = None, ctx: dict | None = None) -> Prediction:
+        ctx = ctx or self.context(None)
+        if innings == 2:
+            if target is None:
+                raise ValueError("innings 2 needs a target")
+            if runs >= target:
+                return Prediction(1.0, "final")
+            if wickets >= 10 or balls >= MAX_BALLS:
+                return Prediction(0.5 if runs == target - 1 else 0.0, "final")
+        elif innings == 1 and balls == 0:
+            return Prediction(0.5, "low")
+        if innings not in (1, 2):
+            raise ValueError("only innings 1 and 2 are modelled")
+        X = single_state(innings, runs, wickets, min(balls, MAX_BALLS), target, ctx["impact_era"], ctx["par"],
+                         ctx["venue_adj"], ctx["is_intl"])
+        p = float(self.models[innings]["model"].predict_proba(X)[0, 1])
+        if innings == 1:
+            return Prediction(min(max(p, INN1_CAP[0]), INN1_CAP[1]), "low")
+        return Prediction(min(max(p, 0.001), 0.999), "ok" if ctx.get("known", True) else "low")

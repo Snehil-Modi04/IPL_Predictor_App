@@ -1,0 +1,8 @@
+{
+  "name": "Win probability",
+  "short_name": "WinProb",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115"
+}
