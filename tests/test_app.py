@@ -196,3 +196,19 @@ def test_replay_without_data_fails_loudly(monkeypatch, tmp_path):
         r = c.post(f"/api/replay/{rid}", params={"rate": 0})
         assert r.status_code == 503 and "zip" in r.json()["detail"]
         assert c.get("/api/health").json()["replay_data_zips"] == []
+
+
+@needs_model
+def test_team_codes_never_clash_inside_a_match():
+    import pandas as pd
+    from app.replay import short
+    m = pd.read_csv(ROOT / "models" / "matches.csv")
+    same = m[[short(a) == short(b) for a, b in zip(m.team1, m.team2)]]
+    assert same.empty, same[["match_id", "team1", "team2"]].head()
+    # national sides share one namespace, so those must be unique across all of them
+    names = sorted(set(m[m.comp == "intl"].team1) | set(m[m.comp == "intl"].team2))
+    codes = {}
+    for n in names:
+        codes.setdefault(short(n), []).append(n)
+    assert not {c: v for c, v in codes.items() if len(v) > 1}
+    assert short("India") == "IND" and short("Indonesia") == "IDN"

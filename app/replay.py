@@ -25,6 +25,11 @@ SHORT = {
     "Netherlands": "NED", "Papua New Guinea": "PNG", "United States of America": "USA",
     "United Arab Emirates": "UAE", "Hong Kong": "HK", "South Africa": "RSA", "New Zealand": "NZ",
     "West Indies": "WI", "Sri Lanka": "SL",
+    # names whose 3-letter prefix would clash with another team (India/Indonesia, Malawi/Malaysia/Maldives...)
+    "India": "IND", "Indonesia": "IDN", "Australia": "AUS", "Austria": "AUT", "Bahamas": "BAH", "Bahrain": "BHR",
+    "Belgium": "BEL", "Belize": "BLZ", "Cambodia": "CAM", "Cameroon": "CMR", "Cayman Islands": "CAY",
+    "Cook Islands": "COK", "Chile": "CHI", "China": "CHN", "Costa Rica": "CRC", "Czech Republic": "CZE",
+    "Malawi": "MWI", "Malaysia": "MAS", "Maldives": "MDV", "Mali": "MLI", "Malta": "MLT", "Sierra Leone": "SLE",
 }
 
 COMP_NAMES = {
