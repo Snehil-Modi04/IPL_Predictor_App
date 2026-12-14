@@ -47,6 +47,17 @@ def short(name: str) -> str:
     return "".join(w[0] for w in words).upper()[:4]
 
 
+def pair_codes(t1: str, t2: str) -> tuple[str, str]:
+    """Codes for the two sides of one match; guaranteed different (e.g. Chittagong Vikings v Comilla
+    Victorians are both 'CV' by initials)."""
+    a, b = short(t1), short(t2)
+    if a == b:
+        a, b = t1.split()[0][:3].upper(), t2.split()[0][:3].upper()
+        if a == b:
+            a, b = t1[:4].upper(), t2[:4].upper()
+    return a, b
+
+
 @lru_cache(maxsize=2)
 def _matches(models_dir: str) -> pd.DataFrame:
     m = pd.read_csv(Path(models_dir) / "matches.csv", dtype={"match_id": str})
@@ -67,9 +78,10 @@ def list_replays(models_dir: str, limit: int = 40, season: int | None = None, co
         m = m[m.year == season]
     out = []
     for r in m.head(limit).itertuples():
+        c1, c2 = pair_codes(r.team1, r.team2)
         out.append({"match_id": r.match_id, "season": int(r.year), "date": r.date, "comp": r.comp,
-                    "team1": short(r.team1), "team2": short(r.team2), "venue": r.venue.title(),
-                    "winner": short(r.winner)})
+                    "team1": c1, "team2": c2, "venue": r.venue.title(),
+                    "winner": c1 if r.winner == r.team1 else c2})
     return out
 
 
@@ -83,8 +95,9 @@ def _row(models_dir: str, match_id: str):
 
 def match_meta(models_dir: str, match_id: str) -> dict:
     r = _row(models_dir, match_id)
-    return {"match_id": str(match_id), "team1": short(r.team1), "team2": short(r.team2), "venue": r.venue.title(),
-            "date": r.date, "season": int(r.year), "comp": r.comp, "winner": short(r.winner),
+    c1, c2 = pair_codes(r.team1, r.team2)
+    return {"match_id": str(match_id), "team1": c1, "team2": c2, "venue": r.venue.title(),
+            "date": r.date, "season": int(r.year), "comp": r.comp, "winner": c1 if r.winner == r.team1 else c2,
             # the same par/venue adjustment training used for this match
             "ctx": {"par": float(r.par), "venue_adj": float(r.venue_adj), "is_intl": int(r.is_intl),
                     "impact_era": int(r.impact_era), "comp": r.comp, "known": True},
@@ -110,6 +123,8 @@ def replay_states(models_dir: str, data_dir: str, match_id: str):
     """Yield one state dict per delivery (after the delivery), in order."""
     r = _row(models_dir, match_id)
     d = read_match(data_root(data_dir), r.src, str(match_id))
+    c1, c2 = pair_codes(r.team1, r.team2)
+    code = {r.team1: c1, r.team2: c2}
     for st in deliveries(d):
-        st["bat_team"] = short(st["bat_team"])
+        st["bat_team"] = code.get(st["bat_team"], short(st["bat_team"]))
         yield st

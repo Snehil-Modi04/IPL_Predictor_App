@@ -201,10 +201,11 @@ def test_replay_without_data_fails_loudly(monkeypatch, tmp_path):
 @needs_model
 def test_team_codes_never_clash_inside_a_match():
     import pandas as pd
-    from app.replay import short
+    from app.replay import pair_codes, short
     m = pd.read_csv(ROOT / "models" / "matches.csv")
-    same = m[[short(a) == short(b) for a, b in zip(m.team1, m.team2)]]
-    assert same.empty, same[["match_id", "team1", "team2"]].head()
+    pairs = [pair_codes(a, b) for a, b in zip(m.team1, m.team2)]
+    assert all(a != b for a, b in pairs)
+    assert pair_codes("Chittagong Vikings", "Comilla Victorians") == ("CHI", "COM")
     # national sides share one namespace, so those must be unique across all of them
     names = sorted(set(m[m.comp == "intl"].team1) | set(m[m.comp == "intl"].team2))
     codes = {}
